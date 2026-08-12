@@ -91,8 +91,10 @@ export type UserScalarFieldEnum = (typeof UserScalarFieldEnum)[keyof typeof User
 export const ProductScalarFieldEnum = {
   id: 'id',
   name: 'name',
+  category: 'category',
   description: 'description',
   price: 'price',
+  unit: 'unit',
   stock: 'stock',
   imageUrl: 'imageUrl',
   createdAt: 'createdAt',

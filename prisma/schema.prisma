@@ -36,8 +36,10 @@ enum Userrole {
 model Product {
   id          String   @id @default(uuid())
   name        String
+  category    String?
   description String?
   price       Float
+  unit        String   @default("piece")
   stock       Int      @default(0)
   imageUrl    String?
   createdAt   DateTime @default(now())

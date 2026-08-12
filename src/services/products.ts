@@ -25,36 +25,194 @@ const VALID_UNITS = [
     "bundle",
 ];
 
-// CREATE
-router.post("/", async (req, res) => {
-    try {
-        const { name, description, price, stock, imageUrl } = req.body;
+const VALID_SORTS = [
+    "newest",
+    "oldest",
+    "priceLowHigh",
+    "priceHighLow",
+    "topSelling",
+    "nameAZ",
+    "nameZA",
+];
 
-        const product = await prisma.product.create({
-            data: { name, description, price, stock, imageUrl },
-        });
-
-        res.json({
-            success: true,
-            message: "Product created successfully",
-            data: product,
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
-});
-
-/// GET ALL
+/**
+ * MASTER GET ALL
+ * Supports (all optional, combine as many as you want):
+ *   ?category=vegetables
+ *   ?unit=kg
+ *   ?search=আলু
+ *   ?minPrice=20&maxPrice=200
+ *   ?inStock=true
+ *   ?sort=newest | oldest | priceLowHigh | priceHighLow | topSelling | nameAZ | nameZA
+ *   ?page=1&limit=20
+ *
+ * Always returns: { success, message, data, meta: {total,page,limit,totalPages}, filters: {priceRange, categories} }
+ * `filters` reflects the full catalog (ignoring the current filters) so the UI can build
+ * sliders/chips without a separate request.
+ */
 router.get("/", async (req, res) => {
     try {
-        const products = await prisma.product.findMany({
-            orderBy: { createdAt: "desc" },
-        });
+        const {
+            category,
+            unit,
+            search,
+            minPrice,
+            maxPrice,
+            inStock,
+            sort = "newest",
+            page = "1",
+            limit = "20",
+        } = req.query;
+
+        if (category && category !== "all" && !VALID_CATEGORIES.includes(String(category))) {
+            return res
+                .status(400)
+                .json({ success: false, message: "সঠিক ক্যাটাগরি নির্বাচন করুন" });
+        }
+
+        if (unit && !VALID_UNITS.includes(String(unit))) {
+            return res
+                .status(400)
+                .json({ success: false, message: "সঠিক একক নির্বাচন করুন" });
+        }
+
+        if (sort && !VALID_SORTS.includes(String(sort))) {
+            return res
+                .status(400)
+                .json({ success: false, message: "সঠিক sort নির্বাচন করুন" });
+        }
+
+        const where = {};
+
+        if (category && category !== "all") {
+            where.category = String(category);
+        }
+
+        if (unit) {
+            where.unit = String(unit);
+        }
+
+        if (search) {
+            where.name = { contains: String(search), mode: "insensitive" };
+        }
+
+        if (minPrice !== undefined || maxPrice !== undefined) {
+            where.price = {};
+            if (minPrice !== undefined && !isNaN(Number(minPrice))) {
+                where.price.gte = Number(minPrice);
+            }
+            if (maxPrice !== undefined && !isNaN(Number(maxPrice))) {
+                where.price.lte = Number(maxPrice);
+            }
+        }
+
+        if (inStock === "true") {
+            where.stock = { gt: 0 };
+        }
+
+        const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
+        const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 20));
+
+        // Catalog-wide facets (price range + category counts) so the UI can render
+        // sliders/chips without a second request. Not affected by current filters.
+        const [priceAgg, categoryCounts] = await Promise.all([
+            prisma.product.aggregate({
+                _min: { price: true },
+                _max: { price: true },
+            }),
+            prisma.product.groupBy({
+                by: ["category"],
+                _count: { _all: true },
+            }),
+        ]);
+
+        const facets = {
+            priceRange: {
+                min: priceAgg._min.price ?? 0,
+                max: priceAgg._max.price ?? 0,
+            },
+            categories: categoryCounts.map((c) => ({
+                category: c.category,
+                count: c._count._all,
+            })),
+        };
+
+        // "topSelling" needs sold quantities from OrderItem, which Prisma can't
+        // join+sort by directly, so we compute it manually.
+        if (sort === "topSelling") {
+            const soldMap = await prisma.orderItem.groupBy({
+                by: ["productId"],
+                _sum: { quantity: true },
+            });
+            const soldLookup = Object.fromEntries(
+                soldMap.map((s) => [s.productId, s._sum.quantity || 0])
+            );
+
+            const allMatching = await prisma.product.findMany({ where });
+            const withSold = allMatching
+                .map((p) => ({ ...p, soldCount: soldLookup[p.id] || 0 }))
+                .sort((a, b) => b.soldCount - a.soldCount);
+
+            const total = withSold.length;
+            const start = (pageNum - 1) * limitNum;
+            const paginated = withSold.slice(start, start + limitNum);
+
+            return res.json({
+                success: true,
+                message: "Products retrieved successfully",
+                data: paginated,
+                meta: {
+                    total,
+                    page: pageNum,
+                    limit: limitNum,
+                    totalPages: Math.max(1, Math.ceil(total / limitNum)),
+                },
+                filters: facets,
+            });
+        }
+
+        let orderBy;
+        switch (sort) {
+            case "oldest":
+                orderBy = { createdAt: "asc" };
+                break;
+            case "priceLowHigh":
+                orderBy = { price: "asc" };
+                break;
+            case "priceHighLow":
+                orderBy = { price: "desc" };
+                break;
+            case "nameAZ":
+                orderBy = { name: "asc" };
+                break;
+            case "nameZA":
+                orderBy = { name: "desc" };
+                break;
+            default:
+                orderBy = { createdAt: "desc" }; // newest
+        }
+
+        const [items, total] = await Promise.all([
+            prisma.product.findMany({
+                where,
+                orderBy,
+                skip: (pageNum - 1) * limitNum,
+                take: limitNum,
+            }),
+            prisma.product.count({ where }),
+        ]);
+
         res.json({
             success: true,
             message: "Products retrieved successfully",
-            data: products,
+            data: items,
+            meta: {
+                total,
+                page: pageNum,
+                limit: limitNum,
+                totalPages: Math.max(1, Math.ceil(total / limitNum)),
+            },
+            filters: facets,
         });
     } catch (error) {
         console.error(error);
@@ -218,6 +376,5 @@ router.delete("/:id", async (req, res) => {
         res.status(500).json({ success: false, message: "Internal Server Error" });
     }
 });
-
 
 export default router;
