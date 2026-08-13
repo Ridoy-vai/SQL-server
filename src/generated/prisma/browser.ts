@@ -42,3 +42,13 @@ export type OrderItem = Prisma.OrderItemModel
  * 
  */
 export type Transaction = Prisma.TransactionModel
+/**
+ * Model Cart
+ * 
+ */
+export type Cart = Prisma.CartModel
+/**
+ * Model CartItem
+ * 
+ */
+export type CartItem = Prisma.CartItemModel

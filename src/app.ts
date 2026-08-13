@@ -6,6 +6,7 @@ import cors from "cors";
 import productRouter from "./services/products";
 import userRouter from "./services/user";
 import orderRouter from "./services/orders";
+import cartRouter from "./services/cart"; // Import the cart router
 
 const app = express();
 app.use(cors());
@@ -16,6 +17,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/products", productRouter);
 app.use("/users", userRouter);
 app.use("/orders", orderRouter);
+app.use("/cart", cartRouter); // Mount the cart router
 
 app.get("/", (req: express.Request, res: express.Response) => {
   res.json({ success: true, message: "Hello, World!" });
